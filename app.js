@@ -302,24 +302,71 @@ function pdfFor(ym, fyOnly) {
   const month = isFY ? inFY(fy) : inMonth(ym);
   const fyList = isFY ? month : inFY(fy).filter(e => e.date <= ym + '-31');
   const mc = month.filter(e => e.category === 'client').length, mp = month.filter(e => e.category === 'provider').length;
-  const toDate = isFY ? '' : ' to date';
   const fyClient = fyList.filter(e => e.category === 'client').length;
   const fyProv = countBy(fyList.filter(e => e.category === 'provider'));
   const tier = CLIENT_TIERS.find(t => fyClient >= t.n);
   doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(...NAVY);
-  doc.text('Summary', M, y); y += 16;
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(40, 40, 40);
-  const lines = [
-    ...(isFY ? [`Fiscal year total: ${mc} Client Engagement event${mc === 1 ? '' : 's'}, ${mp} Provider Engagement event${mp === 1 ? '' : 's'}.`] : []),
-    ...(isFY ? [] : [`This month: ${mc} Client Engagement event${mc === 1 ? '' : 's'}, ${mp} Provider Engagement event${mp === 1 ? '' : 's'}.`]),
-    `FY ${fy}${toDate}, Client Engagement: ${fyClient} event${fyClient === 1 ? '' : 's'} (${tier ? tier.label + ' reached' : 'Threshold is 3'}).`,
-    `FY ${fy}${toDate}, Senior leadership meetings attended: ${fyProv[SL_TYPE] || 0} (75% attendance confirmed by management).`,
-    `FY ${fy}${toDate}, Provider Engagement: ` + PROVIDER_CHECKS.map(c => `${c.short} ${fyProv[c.type] ? 'done' : 'not yet'}`).join(', ') +
-      `. ${providerScore(fyProv).earned}% of ${PROVIDER_MAX}% from logged items` +
-      (providerScore(fyProv).possible > providerScore(fyProv).earned ? `, up to ${providerScore(fyProv).possible}% with SL credit.` : '.')
-  ];
-  lines.forEach(l => { doc.splitTextToSize(l, W - 2 * M).forEach(s => { doc.text(s, M, y); y += 14; }); });
-  y += 14;
+  doc.text(isFY ? `Summary for FY ${fy}` : `Summary: ${monthLabel(ym)} and FY ${fy} to date`, M, y); y += 10;
+
+  // Status colors: [text, background]
+  const ST = {
+    great: [[20, 110, 70], [212, 240, 225]], good: [[31, 138, 91], [227, 244, 236]],
+    warn: [[150, 95, 0], [253, 240, 205]], bad: [[170, 50, 40], [251, 231, 228]], none: [[107, 115, 136], [238, 240, 245]]
+  };
+  const ps = providerScore(fyProv);
+  const sl = fyProv[SL_TYPE] || 0;
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const clientStatus = !tier ? ['bad', `${3 - fyClient} more to Threshold`] : tier.n === 5 ? ['great', 'Distinguished'] : tier.n === 4 ? ['good', 'Target reached'] : ['warn', 'Threshold reached'];
+  const provStatus = ps.earned >= PROVIDER_MAX ? ['great', 'Goal met'] : ps.earned > 0 ? ['warn', 'One more item needed'] : ['bad', 'Two items needed'];
+  const rows = [];
+  if (!isFY) rows.push({ m: 'This month', w: '', r: `${plural(mc, 'Client event')}, ${plural(mp, 'Provider event')}`, st: null });
+  rows.push({ m: 'Client Engagement', w: '50%', r: `${plural(fyClient, 'event')} (3 / 4 / 5+)`, st: clientStatus, bar: [Math.min(fyClient / 5, 1)], bold: true });
+  rows.push({ m: 'Provider Engagement', w: 'up to 25%', r: `${ps.earned}% of ${PROVIDER_MAX}%` + (ps.possible > ps.earned ? ` (up to ${ps.possible}% with SL)` : ''),
+              st: provStatus, bar: [ps.earned / PROVIDER_MAX, ps.possible / PROVIDER_MAX], bold: true });
+  rows.push({ m: '   Senior leadership meetings (75%)', w: SL_WEIGHT + '%', r: `${plural(sl, 'meeting')} attended`,
+              st: sl ? ['warn', 'Management confirms 75%'] : ['none', 'None logged'] });
+  PROVIDER_CHECKS.forEach(c => {
+    const n = fyProv[c.type] || 0;
+    rows.push({ m: '   ' + c.short, w: c.weight + '%', r: n ? `${plural(n, 'event')} logged` : 'None logged', st: n ? ['good', 'Done'] : ['none', 'Not yet'] });
+  });
+  rows.push({ m: 'Provider NPS / RVUs', w: '25% / -', r: 'Tracked by management', st: ['none', 'Not in app'] });
+
+  const sc = [{ h: 'Metric', w: 172 }, { h: 'Weight', w: 62 }, { h: 'Result', w: 152 }, { h: 'Status', w: 0 }];
+  sc[3].w = W - 2 * M - sc.slice(0, 3).reduce((a, c) => a + c.w, 0);
+  doc.setFillColor(...NAVY); doc.rect(M, y, W - 2 * M, 20, 'F');
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(255, 255, 255);
+  { let x = M; sc.forEach(c => { doc.text(c.h, x + 5, y + 13); x += c.w; }); }
+  y += 20;
+  rows.forEach((row, i) => {
+    const h = row.bar ? 30 : 20;
+    if (i % 2) { doc.setFillColor(246, 247, 251); doc.rect(M, y, W - 2 * M, h, 'F'); }
+    let x = M;
+    doc.setFontSize(9); doc.setTextColor(30, 30, 30);
+    doc.setFont('helvetica', row.bold ? 'bold' : 'normal'); doc.text(row.m, x + 5, y + 13); x += sc[0].w;
+    doc.setFont('helvetica', 'normal'); doc.text(row.w, x + 5, y + 13); x += sc[1].w;
+    doc.text(row.r, x + 5, y + 13);
+    if (row.bar) {
+      const bw = sc[2].w - 14, bx = x + 5, by = y + 19;
+      const col = ST[row.st[0]][0];
+      doc.setFillColor(230, 233, 240); doc.roundedRect(bx, by, bw, 5, 2.5, 2.5, 'F');
+      if (row.bar[1] > row.bar[0]) { doc.setFillColor(...ST.warn[1]); doc.roundedRect(bx, by, Math.max(bw * row.bar[1], 5), 5, 2.5, 2.5, 'F'); }
+      if (row.bar[0] > 0) { doc.setFillColor(...col); doc.roundedRect(bx, by, Math.max(bw * row.bar[0], 5), 5, 2.5, 2.5, 'F'); }
+    }
+    x += sc[2].w;
+    if (row.st) {
+      const [fg, bg] = ST[row.st[0]];
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5);
+      const tw = doc.getTextWidth(row.st[1]) + 12;
+      doc.setFillColor(...bg); doc.roundedRect(x + 5, y + (h - 14) / 2, tw, 14, 7, 7, 'F');
+      doc.setTextColor(...fg); doc.text(row.st[1], x + 11, y + h / 2 + 3);
+    }
+    y += h;
+  });
+  doc.setDrawColor(...LINE); doc.line(M, y, W - M, y);
+  y += 12;
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...MUTED);
+  doc.text('Provider Engagement weights add up to a maximum of 25%, so any two items meet the goal. SL credit counts once management confirms 75% attendance.', M, y, { maxWidth: W - 2 * M });
+  y += 26;
 
   // Table
   const cols = [

@@ -1,5 +1,5 @@
 // Offline cache for the app shell. Bump VERSION whenever any file changes.
-const VERSION = 'mhmg-tracker-v4';
+const VERSION = 'mhmg-tracker-v5';
 const ASSETS = [
   './', './index.html', './styles.css', './app.js', './manifest.webmanifest',
   './logo.png', './vendor/jspdf.umd.min.js',
