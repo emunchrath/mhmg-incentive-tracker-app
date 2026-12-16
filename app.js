@@ -269,7 +269,11 @@ let logoData = null;
   img.src = 'logo.png';
 })();
 
-function pdfFor(ym) {
+// Monthly report: pdfFor('2026-12'). Fiscal-year report: pdfFor(null, 2027).
+function pdfFor(ym, fyOnly) {
+  const isFY = !ym;
+  const fy = isFY ? fyOnly : fyOf(ym + '-01');
+  const period = isFY ? `FY ${fy} (${fmtDate(fyRange(fy)[0])} to ${fmtDate(fyRange(fy)[1])})` : monthLabel(ym);
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ unit: 'pt', format: 'letter' });
   const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), M = 48;
@@ -278,9 +282,9 @@ function pdfFor(ym) {
 
   if (logoData) { const h = 40, w = logoData.w * h / logoData.h; doc.addImage(logoData.url, 'JPEG', M, y, w, h); }
   doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.setTextColor(...NAVY);
-  doc.text('Monthly Activity Report', W - M, y + 16, { align: 'right' });
+  doc.text(isFY ? 'Fiscal Year Activity Report' : 'Monthly Activity Report', W - M, y + 16, { align: 'right' });
   doc.setFont('helvetica', 'normal'); doc.setFontSize(12); doc.setTextColor(...MUTED);
-  doc.text(monthLabel(ym), W - M, y + 34, { align: 'right' });
+  doc.text(period, W - M, y + 34, { align: 'right' });
   y += 62;
   doc.setDrawColor(...LINE); doc.line(M, y, W - M, y); y += 20;
 
@@ -295,10 +299,10 @@ function pdfFor(ym) {
   y += 44;
 
   // Summary
-  const month = inMonth(ym);
-  const fy = fyOf(ym + '-01');
-  const fyList = inFY(fy).filter(e => e.date <= ym + '-31');
+  const month = isFY ? inFY(fy) : inMonth(ym);
+  const fyList = isFY ? month : inFY(fy).filter(e => e.date <= ym + '-31');
   const mc = month.filter(e => e.category === 'client').length, mp = month.filter(e => e.category === 'provider').length;
+  const toDate = isFY ? '' : ' to date';
   const fyClient = fyList.filter(e => e.category === 'client').length;
   const fyProv = countBy(fyList.filter(e => e.category === 'provider'));
   const tier = CLIENT_TIERS.find(t => fyClient >= t.n);
@@ -306,10 +310,11 @@ function pdfFor(ym) {
   doc.text('Summary', M, y); y += 16;
   doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(40, 40, 40);
   const lines = [
-    `This month: ${mc} Client Engagement event${mc === 1 ? '' : 's'}, ${mp} Provider Engagement event${mp === 1 ? '' : 's'}.`,
-    `FY ${fy} to date, Client Engagement: ${fyClient} event${fyClient === 1 ? '' : 's'} (${tier ? tier.label + ' reached' : 'Threshold is 3'}).`,
-    `FY ${fy} to date, Senior leadership meetings attended: ${fyProv[SL_TYPE] || 0} (75% attendance confirmed by management).`,
-    `FY ${fy} to date, Provider Engagement: ` + PROVIDER_CHECKS.map(c => `${c.short} ${fyProv[c.type] ? 'done' : 'not yet'}`).join(', ') +
+    ...(isFY ? [`Fiscal year total: ${mc} Client Engagement event${mc === 1 ? '' : 's'}, ${mp} Provider Engagement event${mp === 1 ? '' : 's'}.`] : []),
+    ...(isFY ? [] : [`This month: ${mc} Client Engagement event${mc === 1 ? '' : 's'}, ${mp} Provider Engagement event${mp === 1 ? '' : 's'}.`]),
+    `FY ${fy}${toDate}, Client Engagement: ${fyClient} event${fyClient === 1 ? '' : 's'} (${tier ? tier.label + ' reached' : 'Threshold is 3'}).`,
+    `FY ${fy}${toDate}, Senior leadership meetings attended: ${fyProv[SL_TYPE] || 0} (75% attendance confirmed by management).`,
+    `FY ${fy}${toDate}, Provider Engagement: ` + PROVIDER_CHECKS.map(c => `${c.short} ${fyProv[c.type] ? 'done' : 'not yet'}`).join(', ') +
       `. ${providerScore(fyProv).earned}% of ${PROVIDER_MAX}% from logged items` +
       (providerScore(fyProv).possible > providerScore(fyProv).earned ? `, up to ${providerScore(fyProv).possible}% with SL credit.` : '.')
   ];
@@ -318,7 +323,7 @@ function pdfFor(ym) {
 
   // Table
   const cols = [
-    { h: 'Date', w: 62 }, { h: 'Category', w: 64 }, { h: 'Type', w: 92 }, { h: 'Event', w: 120 }, { h: 'Details of Involvement', w: 0 }
+    { h: 'Date', w: 72 }, { h: 'Category', w: 58 }, { h: 'Type', w: 92 }, { h: 'Event', w: 116 }, { h: 'Details of Involvement', w: 0 }
   ];
   cols[4].w = W - 2 * M - cols.slice(0, 4).reduce((s, c) => s + c.w, 0);
   const header = () => {
@@ -329,10 +334,10 @@ function pdfFor(ym) {
   };
   const footer = () => {
     doc.setFontSize(8); doc.setTextColor(...MUTED);
-    doc.text(`${settings.name || 'Provider'} · ${monthLabel(ym)} · Page ${doc.getNumberOfPages()}`, W / 2, H - 24, { align: 'center' });
+    doc.text(`${settings.name || 'Provider'} · ${isFY ? 'FY ' + fy : monthLabel(ym)} · Page ${doc.getNumberOfPages()}`, W / 2, H - 24, { align: 'center' });
   };
   if (!month.length) {
-    doc.setFontSize(10); doc.setTextColor(...MUTED); doc.text('No events logged this month.', M, y);
+    doc.setFontSize(10); doc.setTextColor(...MUTED); doc.text(isFY ? 'No events logged this fiscal year.' : 'No events logged this month.', M, y);
   } else {
     header();
     [...month].sort((a, b) => a.date.localeCompare(b.date)).forEach((e, i) => {
@@ -356,6 +361,9 @@ function renderReports() {
   const list = inMonth(mi.value);
   const c = list.filter(e => e.category === 'client').length;
   $('monthSummary').textContent = `${list.length} event${list.length === 1 ? '' : 's'} in ${monthLabel(mi.value)}: ${c} Client, ${list.length - c} Provider.`;
+  const fy = Number($('fySelect').value) || fyOf(todayISO());
+  const fl = inFY(fy), fc = fl.filter(e => e.category === 'client').length;
+  $('fySummary').textContent = `FY ${fy} (${fmtDate(fyRange(fy)[0])} to ${fmtDate(fyRange(fy)[1])}): ${fl.length} event${fl.length === 1 ? '' : 's'}, ${fc} Client, ${fl.length - fc} Provider. Change the year on the Progress tab.`;
   $('reportNameHint').innerHTML = settings.name ? '' : 'Tip: add your name and clinic in <b>Settings</b> (gear icon) so they appear on reports.';
 }
 $('monthInput').addEventListener('change', renderReports);
@@ -367,6 +375,10 @@ $('sharePdfBtn').addEventListener('click', () => {
 $('shareCsvBtn').addEventListener('click', () => {
   const ym = $('monthInput').value;
   shareFile(new Blob([csvFor(inMonth(ym))], { type: 'text/csv' }), `${baseName()}_Activity_${ym}.csv`, `Activity ${monthLabel(ym)}`);
+});
+$('shareFyPdfBtn').addEventListener('click', () => {
+  const fy = Number($('fySelect').value) || fyOf(todayISO());
+  shareFile(pdfFor(null, fy), `${baseName()}_Activity_FY${fy}.pdf`, `Activity report FY ${fy}`);
 });
 $('shareFyCsvBtn').addEventListener('click', () => {
   const fy = Number($('fySelect').value) || fyOf(todayISO());
